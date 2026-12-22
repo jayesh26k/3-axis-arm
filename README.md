@@ -165,7 +165,3 @@ Hand-deriving the elbow's fixed rotation initially gave the wrong Euler multipli
 ## Author
 
 Jayesh · [GitHub](https://github.com/jayesh26k)
-
-## License
-
-MIT. Add a `LICENSE` file with your name before publishing.
