@@ -11,6 +11,7 @@ A software stack for a 3-axis robot arm built from CAD, simulated in MuJoCo. It 
 ## Features
 
 - **Numerical IK** using MuJoCo's site Jacobian (pseudoinverse with joint clamping), plus a multi-start wrapper that ranks converged solutions by elbow bend to avoid folded poses.
+- **ROS 2 node** (`arm_ik_node`, ROS 2 Jazzy) that subscribes to a target position (meters) and publishes solved joint angles as a `JointState`.
 - **Rigid-body dynamics** via recursive Newton-Euler (RNEA), written symbolically in CasADi from the masses, inertias and COM positions in the MuJoCo XML.
 - **Dynamics validation** against MuJoCo's own `mj_inverse()` to catch frame and sign errors before trusting the optimizer.
 - **Trajectory optimization** with trapezoidal direct collocation (41 knots), solved with CasADi and IPOPT. It minimizes control effort subject to the dynamics, joint limits, velocity limits, torque limits and rest-to-rest boundary conditions.
@@ -47,6 +48,11 @@ A software stack for a 3-axis robot arm built from CAD, simulated in MuJoCo. It 
 │   └── animate_trajectory.py      # Viewer playback and MP4 export
 ├── scripts/
 │   └── validate_dynamics.py       # Dynamics vs MuJoCo mj_inverse
+├── ros2/arm_planning/             # ROS 2 Python package
+│   ├── arm_planning/arm_ik_node.py  # IK node
+│   ├── arm_planning/ik_solver.py    # IK solver used by the node
+│   ├── package.xml
+│   └── setup.py
 ├── assets/
 │   └── demo.mp4
 └── requirements.txt
@@ -55,6 +61,7 @@ A software stack for a 3-axis robot arm built from CAD, simulated in MuJoCo. It 
 ## Requirements
 
 - Python 3.10+
+- ROS 2 Jazzy (only for the ROS 2 node), Ubuntu 24.04
 - `mujoco`, `numpy`, `casadi`, `opencv-python` (see `requirements.txt`)
 - Developed on Windows 11 with WSL 2 (Ubuntu 24.04). The MuJoCo viewer runs through WSLg.
 
@@ -70,9 +77,41 @@ On Ubuntu 24.04, `pip` may need the `--break-system-packages` flag, or use a vir
 
 ## Usage
 
-Run everything from the repository root.
+Run the standalone scripts from the repository root.
 
-### 1. Validate the dynamics model
+### 1. IK as a ROS 2 node
+
+Build the package in a ROS 2 workspace (source `/opt/ros/jazzy/setup.bash` first):
+
+```bash
+mkdir -p ~/ros2_ws/src && cp -r ros2/arm_planning ~/ros2_ws/src/
+cd ~/ros2_ws && colcon build --packages-select arm_planning
+source install/setup.bash
+```
+
+Terminal 1, start the node (use the full path to the model):
+```bash
+ros2 run arm_planning arm_ik_node --ros-args -p model_path:=/full/path/to/models/arm_final_controlled.xml
+```
+
+Terminal 2, watch the output:
+```bash
+ros2 topic echo /joint_commands
+```
+
+Terminal 3, send a target (meters, world frame):
+```bash
+ros2 topic pub --once /target_position geometry_msgs/msg/Point "{x: 0.15, y: 0.0, z: 0.0}"
+```
+
+| Topic | Type | Direction |
+|---|---|---|
+| `target_position` | `geometry_msgs/Point` (m) | subscribed |
+| `joint_commands` | `sensor_msgs/JointState` (rad) | published |
+
+Targets tested so far solve to about 1 mm of position error.
+
+### 2. Validate the dynamics model
 
 ```bash
 PYTHONPATH=src/arm_planning python3 scripts/validate_dynamics.py models/arm_final_controlled.xml
@@ -80,7 +119,7 @@ PYTHONPATH=src/arm_planning python3 scripts/validate_dynamics.py models/arm_fina
 
 Validation disables MuJoCo contacts, because the model contains a free-floating target block that would otherwise add contact forces the open-chain dynamics do not model. Gravity-only torques match MuJoCo to numerical precision across 20 random configurations. Full dynamics (velocity terms, damping, friction) match in most cases, with a worst-case residual of about 0.04 N·m. That is small relative to the torque limits and likely comes from how MuJoCo smooths Coulomb friction near zero velocity, but I have not isolated it further.
 
-### 2. Optimize a trajectory
+### 3. Optimize a trajectory
 
 ```bash
 python3 src/arm_planning/trajectory_optimizer.py models/arm_final_controlled.xml
@@ -90,7 +129,7 @@ This solves IK for a Cartesian target, then runs the collocation solve and saves
 
 The start configuration, target and duration are set in the `__main__` block at the bottom of the file. If a large move is infeasible at the chosen duration, IPOPT reports infeasibility; increase `total_time`.
 
-### 3. Animate and export
+### 4. Animate and export
 
 ```bash
 # live viewer
@@ -111,14 +150,14 @@ Hand-deriving the elbow's fixed rotation initially gave the wrong Euler multipli
 ## Known limitations
 
 - No obstacle avoidance yet. The optimizer handles dynamics, joint, velocity and torque limits only.
-- The optimizer runs as standalone scripts, not as a ROS 2 node.
+- Only the IK is a ROS 2 node. The trajectory optimizer runs as a standalone script.
 - Torque and velocity limits are estimates (see the note above).
 - IK is position-only (no end-effector orientation). The multi-start ranking prefers a straight elbow rather than the solution nearest the current pose.
 - Trajectories are rest-to-rest with a fixed, user-chosen duration.
 
 ## Roadmap
 
-- ROS 2 (Jazzy) nodes for IK and trajectory planning, publishing `sensor_msgs/JointState` and `trajectory_msgs/JointTrajectory`.
+- Wrap the trajectory optimizer as a ROS 2 node publishing `trajectory_msgs/JointTrajectory`.
 - Obstacle-avoidance constraints on link and end-effector positions.
 - Datasheet-based motor limits and hardware testing.
 - Time-optimal or time-weighted objectives.
